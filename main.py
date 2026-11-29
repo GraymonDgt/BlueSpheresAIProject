@@ -3,6 +3,8 @@ import copy
 import random
 import time
 from enum import IntEnum
+from pydoc import resolve
+
 from levelchunks import levelchunks
 from levelchunks import ring_amounts
 # Press Shift+F10 to execute it or replace it with your code.
@@ -27,8 +29,48 @@ class facing(IntEnum):
     DOWN = 2
     LEFT = 3
 
+class ClusterType(IntEnum):
+    INDIVIDUAL = 0
+    SMALL = 1
+    CLUSTER = 2
+    ALTERNATING = 3
+
+class Cluster:
+    def __init__(self, contents, size, cluster_type, corners):
+        self.contents = contents
+        self.size = size
+        self.cluster_type = cluster_type
+        self.corners = corners #[least x, greatest x, least y, greatest y]
+
+    def resolveCluster(self, x, y):
+        #updates corners
+        if x < self.corners[0]: self.corners[0] = x
+        elif x > self.corners[1]: self.corners[1] = x
+        if y < self.corners[2]: self.corners[2] = y
+        elif y > self.corners[3]: self.corners[3] = y
+
+        #adds cardinally adjacent blue spheres and rings to cluster
+        if ([x + 1, y] not in self.contents and
+                (game_array[y][x + 1] == spheres.BLUE or game_array[y][x + 1] == spheres.RING)):
+            self.contents.append([x + 1, y])
+            self.resolveCluster(x + 1, y)
+        if ([x, y + 1] not in self.contents and
+                (game_array[y + 1][x] == spheres.BLUE or game_array[y + 1][x] == spheres.RING)):
+            self.contents.append([x, y + 1])
+            self.resolveCluster(x, y + 1)
+        if ([x - 1, y] not in self.contents and
+                (game_array[y][x - 1] == spheres.BLUE or game_array[y][x + 1] == spheres.RING)):
+            self.contents.append([x - 1, y])
+            self.resolveCluster(x - 1, y)
+        if ([x, y - 1] not in self.contents and
+                (game_array[y - 1][x] == spheres.BLUE or game_array[y + 1][x] == spheres.RING)):
+            self.contents.append([x, y - 1])
+            self.resolveCluster(x, y - 1)
 
 player_position = [15, 17]
+ai_mode = False
+cluster_array = []
+rings_blue_array = []
 
 def setupArray(randomize_level):
     game_array_l = [
@@ -73,7 +115,7 @@ def setupArray(randomize_level):
     rings_left = 64
     #combine into game_array
 
-    #ENSURE ITS NOT IMPOSSIBLE?
+    #ENSURE IT'S NOT IMPOSSIBLE?
     global player_position
     if randomize_level:
         rings_left = 0
@@ -121,6 +163,7 @@ def setupArray(randomize_level):
 def resolveCurrentSpace(affected_space):
     global game_array
     global rings_left
+    global jumping
     xg = affected_space[0]
     yg = affected_space[1]
     if game_array[yg][xg] == spheres.RED:
@@ -376,7 +419,33 @@ def moveForward():
             player_position[0] %= 32
 
 def decideAction():
-    decision = input(f"\033[0mSPHERES:{countSpheresRemaining()} RINGS:{rings_left} INPUT:")
+    global ai_mode
+
+    if ai_mode:
+        time.sleep(0.5)
+    else:
+        decision = input(f"\033[0mSPHERES:{countSpheresRemaining()} RINGS:{rings_left} INPUT:")
+        if "ai" in decision:
+            ai_mode = True
+
+            #find clusters of blue spheres and rings
+            for x in range(31):
+                for y in range(31):
+                    if game_array[y][x] == spheres.BLUE or game_array[y][x] == spheres.RING:
+                        #if already in a cluster, move on
+                        if [x, y] not in cluster_array:
+                            cluster = Cluster([[x, y]], [1, 1], ClusterType.INDIVIDUAL, [x, x, y, y])
+                            cluster.resolveCluster(x, y)
+                        # if game_array[j][i+2] == spheres.BLUE and game_array[j+2][i] == spheres.BLUE and game_array[j+2][i+2] == spheres.BLUE:
+                        #     return
+                        # else:
+                        #     if
+                        #     cluster = Cluster([[j, i]], [1, 1], ClusterType.INDIVIDUAL)
+                        #     cluster_array.append()
+
+
+            return decideAction()
+
 
     if "l" in decision:
         return action.TURNLEFT
@@ -385,12 +454,24 @@ def decideAction():
     if "j" in decision:
         return action.JUMP
     return action.NOTHING
-    #TODO add AI that makes the descision
+    #TODO add AI that makes the decision
     # game_array is a 2d list of spheres enums with the format [Y][X] (because i coded it wrong)
     # player_facing is an enum
     # time_taken is for scoring the AI
     # rings_left for perfects
     # player_position is [X,Y]
+
+#This whole function is my jump addition. Feel free to move it
+def jumpCheck():
+    if player_facing == facing.UP and game_array[player_position[1] + 2][player_position[0]] != spheres.BUMPER:
+        return True
+    if player_facing == facing.DOWN and game_array[player_position[1] - 2][player_position[0]] != spheres.BUMPER:
+        return True
+    if player_facing == facing.LEFT and game_array[player_position[1]][player_position[0] + 2] != spheres.BUMPER:
+        return True
+    if player_facing == facing.RIGHT and game_array[player_position[1]][player_position[0] - 2] != spheres.BUMPER:
+        return True
+    return False
 
 def mainLoop(wait_time, use_visuals, perfect_rings):
     #most inputs to this function are unused
@@ -450,6 +531,7 @@ def mainLoop(wait_time, use_visuals, perfect_rings):
                 time_taken += 1
             case action.TURNLEFT:
                 player_facing -= 1
+
                 if player_facing <0:
                     player_facing+=4
                 moveForward()
@@ -460,9 +542,11 @@ def mainLoop(wait_time, use_visuals, perfect_rings):
                 moveForward()
                 time_taken += 2
             case action.JUMP:
-                jumping = 1
-                moveForward()
-                continue
+                #if jumpCheck(): #My jump fixes
+                    time_taken += 2 #My jump fixes
+                    jumping = 1
+                    moveForward()
+                    continue
             case _:
                 moveForward()
         # move player based on what was decided/force movement for jumping
